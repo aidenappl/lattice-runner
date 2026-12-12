@@ -50,7 +50,7 @@ cron snapshots.
 
 ## Stack & dependencies
 
-- **Go 1.26** (`go.mod` declares `go 1.25.5`; builder image is `golang:1.26-alpine`). The README
+- **Go 1.26** (`go.mod` declares `go 1.26.12`; builder image is `golang:1.26-alpine`). The README
   still says "Go 1.26+" for the install prerequisite — treat `go.mod` as authoritative.
 - **`github.com/gorilla/websocket` v1.5.3** — the single persistent connection to `lattice-api`.
   The runner is a WebSocket *client*; it never listens.
@@ -104,7 +104,7 @@ defers `telemetry.Recover`. ~2,978 lines. |
 | `backup/destination.go` | `Destination` interface (`Upload`/`Download`/`Test`/`Delete`) + `NewDestination` factory keyed on `s3` / `google_drive` / `samba`. |
 | `backup/s3.go`, `backup/gdrive.go`, `backup/samba.go` | The three backup-destination implementations. |
 | `web/server.go`, `web/dashboard.go` | Local read-only status dashboard (HTTP). Binds `127.0.0.1:9100` by default. |
-| `Dockerfile` | Multi-stage `golang:1.26-alpine` → `alpine:3.19`; ships `docker-cli` + `curl`; runs as UID 1001 in the `docker` group. |
+| `Dockerfile` | Multi-stage `golang:1.26-alpine` → `alpine:3.24`; ships `docker-cli` + `curl`; runs as UID 1001 in the `docker` group. |
 | `Devfile.yaml` | `dev` CLI command wiring (`build`/`run`/`test`/`fmt`/`vet`/`check`/`tidy`). |
 
 ## Running, building & testing
