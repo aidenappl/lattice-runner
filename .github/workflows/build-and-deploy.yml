@@ -5,6 +5,12 @@ on:
     branches: [main]
     paths-ignore: ['**.md', '.nexus.toml']
   workflow_dispatch:
+    inputs:
+      release:
+        description: Cut a release from the current main (for dependency-only or re-run releases)
+        type: choice
+        options: [none, patch, minor, major]
+        default: none
 
 jobs:
   resolve-version:
@@ -27,8 +33,19 @@ jobs:
         # looks nothing like its cause. Never move this back inline.
         env:
           MSG: ${{ github.event.head_commit.message }}
+          RELEASE_INPUT: ${{ inputs.release }}
         run: |
           IS_RELEASE=false
+
+          # workflow_dispatch (and any event without a head_commit) has no
+          # message in the payload: read it from the checked-out commit.
+          if [ -z "$MSG" ]; then
+            MSG=$(git log -1 --format=%B)
+          fi
+          # A manual run can ask for a release explicitly (APL-580).
+          case "$RELEASE_INPUT" in
+            patch|minor|major) MSG="$MSG [release-$RELEASE_INPUT]" ;;
+          esac
 
           if echo "$MSG" | grep -qE '\[release-(patch|minor|major)\]'; then
             IS_RELEASE=true

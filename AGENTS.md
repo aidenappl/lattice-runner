@@ -705,6 +705,12 @@ A push to `main` is a **release** only when the head commit message (the merge s
 image with it and creates the GitHub release. Without a marker CI still builds and pushes a
 SHA-tagged image, but `create-release` is skipped and nothing is released.
 
+To release without a code change (a dependency-only merge, or a merge that forgot the marker), run
+**Build and Deploy to Registry** manually (`gh workflow run build-and-deploy.yml -f release=patch`, or
+Actions → Run workflow) with `release` = `patch`/`minor`/`major`. A manual run with `release: none`
+reads the marker from the head commit (`git log -1 --format=%B`), since dispatch events carry no
+`head_commit` (APL-580).
+
 **Merged but unreleased is not shipped.** Workers update by version (`upgrade_runner` resolves the latest release tag), so unreleased runner code never reaches any worker. Since HV-138 the resolve-version job says so: a main
 push without a marker gets a `::warning::` annotation ("Built <sha> but no release was cut: the merge
 subject had no [release-patch|minor|major]. Nothing will deploy by version.") and the same text in
