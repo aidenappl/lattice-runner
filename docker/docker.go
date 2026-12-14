@@ -581,14 +581,24 @@ func (c *Client) ListNetworks(ctx context.Context) ([]network.Summary, error) {
 	return c.cli.NetworkList(ctx, network.ListOptions{})
 }
 
+// stopRetired stops the renamed old container during a graceful recreate.
+func stopRetired(c *Client, ctx context.Context, containerID, originalName string) {
+	if err := c.StopContainer(ctx, containerID, 10); err != nil {
+		slog.WarnContext(ctx, "graceful-recreate failed to stop retired container", "component", "graceful-recreate",
+			"container", originalName, "container_id", containerID, "error", err)
+	}
+}
+
 // GracefulRecreate performs a zero-downtime container replacement:
 //  1. Creates a new container with a temporary name (without host port bindings to avoid conflicts)
 //  2. Connects it to the same networks
 //  3. Waits for it to be running (and healthy if healthcheck configured)
-//  4. Stops and removes the old container
-//  5. Renames the new container to the original name
-//  6. If the original had host port bindings, stops the temp container,
-//     recreates it with the full config (including ports), and starts it.
+//  4. Without host ports: stops the old container and renames the new one to
+//     the original name.
+//  5. With host ports: removes the temp container and creates the final one
+//     (full config, ports) while the old container is still serving, then
+//     stops the old and starts the final, so the port is down only for the
+//     old container's stop plus the final's start.
 func (c *Client) GracefulRecreate(ctx context.Context, containerID string, newImage string) (string, error) {
 	info, err := c.cli.ContainerInspect(ctx, containerID)
 	if err != nil {
@@ -677,9 +687,19 @@ func (c *Client) GracefulRecreate(ctx context.Context, containerID string, newIm
 		time.Sleep(2 * time.Second)
 	}
 
+	// With host ports, the temp container has done its job (proving the new image
+	// starts and is healthy). Dispose of it now, while the old container is still
+	// serving, so its stop grace period is not part of the port handoff gap.
+	if hasPortBindings {
+		_ = c.StopContainer(ctx, resp.ID, 5)
+		_ = c.RemoveContainer(ctx, resp.ID, true)
+	}
+
 	// Step 3: Rename old container out of the way to free the canonical name, but
-	// KEEP it stopped (not removed) so we can roll back if the final container
-	// fails to come up. It is only removed once the final is confirmed healthy.
+	// KEEP it (not removed) so we can roll back if the final container fails to
+	// come up. It is only removed once the final is confirmed healthy. With host
+	// ports it keeps serving until the final container is created and ready to
+	// start; otherwise it is stopped now.
 	retiredName := originalName + "-retired-" + fmt.Sprintf("%d", time.Now().UnixNano())
 	oldRetired := false
 	if renameErr := c.cli.ContainerRename(ctx, containerID, retiredName); renameErr != nil {
@@ -697,9 +717,8 @@ func (c *Client) GracefulRecreate(ctx context.Context, containerID string, newIm
 		time.Sleep(2 * time.Second)
 	} else {
 		oldRetired = true
-		if err := c.StopContainer(ctx, containerID, 10); err != nil {
-			slog.WarnContext(ctx, "graceful-recreate failed to stop retired container", "component", "graceful-recreate",
-				"container", originalName, "container_id", containerID, "error", err)
+		if !hasPortBindings {
+			stopRetired(c, ctx, containerID, originalName)
 		}
 	}
 
@@ -743,14 +762,15 @@ func (c *Client) GracefulRecreate(ctx context.Context, containerID string, newIm
 	// on the real port must be caught here — otherwise the old container is gone
 	// with nothing serving.
 	if hasPortBindings {
-		_ = c.StopContainer(ctx, resp.ID, 5)
-		_ = c.RemoveContainer(ctx, resp.ID, true)
-
-		// Recreate with original host config (including ports) and original name
+		// Create the final container (ports are only bound on start) while the old
+		// one is still serving, then hand the port over: stop old, start final.
 		finalResp, err := c.cli.ContainerCreate(ctx, info.Config, info.HostConfig, networkConfig, nil, originalName)
 		if err != nil {
 			restoreOld()
 			return "", fmt.Errorf("recreate with ports: %w", err)
+		}
+		if oldRetired {
+			stopRetired(c, ctx, containerID, originalName)
 		}
 		if err := c.cli.ContainerStart(ctx, finalResp.ID, container.StartOptions{}); err != nil {
 			_ = c.RemoveContainer(ctx, finalResp.ID, true)

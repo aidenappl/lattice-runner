@@ -437,7 +437,9 @@ until the replacement is verified):
   swap failure rolls back by renaming blue back and starting it.
 - **`GracefulRecreate`** (single-container `recreate`) — for a port-bound container, the final
   (real-port) container is **health-gated after start**, and the old container is kept renamed+stopped
-  until the final is verified; failure restores the old container.
+  until the final is verified; failure restores the old container. The temp container is removed and
+  the final one created while the old one still serves, so the port handoff is only old-stop +
+  final-start (it was ~14 s, which dropped Monitor ingest on every monitor-core deploy; APL-639).
 
 ### Docker lifecycle management
 
