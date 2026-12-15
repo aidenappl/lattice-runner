@@ -30,6 +30,11 @@ jobs:
           go-version-file: go.mod
           cache: false
 
+      # APL-689: a workflow file GitHub can't parse only fails after merge, at
+      # push time, when it has already stopped builds and releases on main.
+      - name: Lint workflows
+        run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 -color
+
       - name: Check formatting
         run: |
           UNFORMATTED=$(gofmt -l .)
