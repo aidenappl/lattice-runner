@@ -8,8 +8,8 @@ github.com/Azure/go-ansiterm v0.0.0-20250102033503-faa5f7b0171c h1:udKWzYgxTojEK
 github.com/Azure/go-ansiterm v0.0.0-20250102033503-faa5f7b0171c/go.mod h1:xomTg63KZ2rFqZQzSB4Vz2SUXa1BpHTVz9L5PTmPC4E=
 github.com/Microsoft/go-winio v0.4.21 h1:+6mVbXh4wPzUrl1COX9A+ZCvEpYsOBZ6/+kwDnvLyro=
 github.com/Microsoft/go-winio v0.4.21/go.mod h1:JPGBdM1cNvN/6ISo+n8V5iA4v8pBzdOpzfwIujj1a84=
-github.com/aidenappl/go-monitor v0.0.9 h1:G1ESuE+nZspo3apg3UztFE+/OFfPiGNXMFnWfpvYlBw=
-github.com/aidenappl/go-monitor v0.0.9/go.mod h1:LZaET0uz5/Z3b2e1BFb3kRYBa/EazDtN9MYXOtisHRI=
+github.com/aidenappl/go-monitor v0.0.11 h1:9OCMSbm2fIcCgNx9HR9REp7ve21TZta0FYfAUDvsSsE=
+github.com/aidenappl/go-monitor v0.0.11/go.mod h1:ygZHBYmmFbD9RZ8yEnul7t+1X2N8tW06vy6+nFBbbXk=
 github.com/aws/aws-sdk-go-v2 v1.44.0 h1:4IbaHhtzy+4h37z4JQyO9a2QsiCml3CNYHtq5hIHigo=
 github.com/aws/aws-sdk-go-v2 v1.44.0/go.mod h1:bttEH6JqnUL8LepvDVfdrds/fZ5bCIxzpe3abyUrhDU=
 github.com/aws/aws-sdk-go-v2/aws/protocol/eventstream v1.7.30 h1:ULfQHRKZ397PYQfjD3onMvalTt1LT/gQ10/FaCyg3Es=
