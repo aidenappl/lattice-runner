@@ -33,6 +33,7 @@ jobs:
         # looks nothing like its cause. Never move this back inline.
         env:
           MSG: ${{ github.event.head_commit.message }}
+          BEFORE: ${{ github.event.before }}
           RELEASE_INPUT: ${{ inputs.release }}
         run: |
           IS_RELEASE=false
@@ -41,6 +42,16 @@ jobs:
           # message in the payload: read it from the checked-out commit.
           if [ -z "$MSG" ]; then
             MSG=$(git log -1 --format=%B)
+          fi
+          # APL-645: a PR merge's head commit is "Merge pull request #N …", so a
+          # [release-*] marker on the PR's own commits was never seen and the
+          # release silently skipped. Read every commit this push brought in
+          # (before..HEAD includes a merged branch's commits; a squash message
+          # lists them). BEFORE is all zeros for a new branch: head only then.
+          if [ -n "$BEFORE" ] && [ "$BEFORE" != "0000000000000000000000000000000000000000" ] \
+             && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            MSG="$MSG
+$(git log --format=%B "$BEFORE..HEAD")"
           fi
           # A manual run can ask for a release explicitly (APL-580).
           case "$RELEASE_INPUT" in
@@ -86,7 +97,7 @@ jobs:
           # people look: the run summary and an annotation on the commit.
           if [ "$IS_RELEASE" = "false" ] && [ "$GITHUB_EVENT_NAME" = "push" ]; then
             SHORT_SHA="${GITHUB_SHA:0:7}"
-            NOTICE="Built $SHORT_SHA but no release was cut: the merge subject had no [release-patch|minor|major]. Nothing will deploy by version."
+            NOTICE="Built $SHORT_SHA but no release was cut: no commit in the push had [release-patch|minor|major]. Nothing will deploy by version."
             echo "::warning title=No release cut::$NOTICE"
             {
               echo "## :warning: No release cut"
