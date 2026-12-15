@@ -50,8 +50,7 @@ jobs:
           # lists them). BEFORE is all zeros for a new branch: head only then.
           if [ -n "$BEFORE" ] && [ "$BEFORE" != "0000000000000000000000000000000000000000" ] \
              && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
-            MSG="$MSG
-$(git log --format=%B "$BEFORE..HEAD")"
+            MSG="$MSG $(git log --format=%B "$BEFORE..HEAD" | tr '\n' ' ')"
           fi
           # A manual run can ask for a release explicitly (APL-580).
           case "$RELEASE_INPUT" in
