@@ -3140,6 +3140,17 @@ func main() {
 						})
 					}
 					health.retain(withHealth)
+
+					// The complete list, so lattice-api can tell which stack
+					// containers are gone (APL-963). Only sent after a
+					// successful list: an empty list from a failed one would
+					// mark every container missing.
+					_ = ws.SendJSON(client.OutgoingMessage{
+						Type: "container_inventory",
+						Payload: map[string]any{
+							"container_names": containerInventoryNames(containers),
+						},
+					})
 				}
 			}
 		}
