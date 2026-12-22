@@ -1064,6 +1064,9 @@ func main() {
 					return
 				}
 				defer deploy.LockContainer(ctx, containerName)()
+				// Mid-recreate the container is briefly absent; tell
+				// lattice-api not to read that as missing (APL-963).
+				defer busyContainers.mark(containerName)()
 
 				// Pull the latest image before recreating.
 				imageRef, _ := env.Payload["image"].(string)
@@ -3149,6 +3152,8 @@ func main() {
 						Type: "container_inventory",
 						Payload: map[string]any{
 							"container_names": containerInventoryNames(containers),
+							"busy_containers": busyContainers.names(),
+							"busy_stacks":     deployingStackNames(&deploymentStatesMu, deploymentStates),
 						},
 					})
 				}
