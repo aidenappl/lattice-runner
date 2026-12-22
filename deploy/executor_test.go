@@ -247,7 +247,7 @@ func TestCleanupDecisionNeverRemovesDatabases(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			remove, reason := cleanupDecision(
 				dbLabels, "lattice-db-testdb", tt.publicPorts,
-				tt.stackName, map[string]bool{}, tt.neededPorts,
+				tt.stackName, map[string]bool{}, tt.neededPorts, true,
 			)
 			if remove {
 				t.Errorf("cleanup would remove a managed database (%s) — this is data loss", reason)
@@ -260,7 +260,7 @@ func TestCleanupDecisionSkipsForeignContainers(t *testing.T) {
 	foreign := map[string]string{"com.docker.compose.project": "something-else"}
 	remove, reason := cleanupDecision(
 		foreign, "postgres", []uint16{5432},
-		"stack", map[string]bool{}, map[string]bool{"5432": true},
+		"stack", map[string]bool{}, map[string]bool{"5432": true}, true,
 	)
 	if remove {
 		t.Errorf("cleanup would remove a foreign container (%s); failing the port bind is correct instead", reason)
@@ -276,7 +276,7 @@ func TestCleanupDecisionRemovesStaleStackContainers(t *testing.T) {
 	t.Run("stale container from this stack is removed", func(t *testing.T) {
 		remove, reason := cleanupDecision(
 			labels, "old-service", nil,
-			"my-stack", map[string]bool{"new-service": true}, nil,
+			"my-stack", map[string]bool{"new-service": true}, nil, true,
 		)
 		if !remove {
 			t.Error("a stack container absent from the new spec should be removed")
@@ -289,7 +289,7 @@ func TestCleanupDecisionRemovesStaleStackContainers(t *testing.T) {
 	t.Run("container still in the spec is kept", func(t *testing.T) {
 		remove, _ := cleanupDecision(
 			labels, "kept-service", nil,
-			"my-stack", map[string]bool{"kept-service": true}, nil,
+			"my-stack", map[string]bool{"kept-service": true}, nil, true,
 		)
 		if remove {
 			t.Error("a container present in the new spec must not be removed")
@@ -300,7 +300,7 @@ func TestCleanupDecisionRemovesStaleStackContainers(t *testing.T) {
 		legacy := map[string]string{"managed-by": "lattice"}
 		remove, _ := cleanupDecision(
 			legacy, "legacy", []uint16{8080},
-			"my-stack", map[string]bool{}, map[string]bool{"8080": true},
+			"my-stack", map[string]bool{}, map[string]bool{"8080": true}, true,
 		)
 		if !remove {
 			t.Error("a Lattice-managed non-database container holding a needed port should be reclaimed")
@@ -361,5 +361,42 @@ func TestContainerSpecUlimitsContract(t *testing.T) {
 	}
 	if convertUlimits(nil) != nil {
 		t.Error("no ulimits must stay nil so the daemon defaults apply")
+	}
+}
+
+func TestCleanupDecisionKeepsStackWhenNotPruning(t *testing.T) {
+	labels := map[string]string{"managed-by": "lattice", "lattice-stack": "geo"}
+	if remove, reason := cleanupDecision(labels, "photon-b", nil, "geo", map[string]bool{"geo-api": true}, nil, false); remove {
+		t.Fatalf("a stack container was removed without pruning (%s)", reason)
+	}
+}
+
+func TestSubsetWithoutPrune(t *testing.T) {
+	names := func(ns ...string) map[string]bool {
+		m := map[string]bool{}
+		for _, n := range ns {
+			m[n] = true
+		}
+		return m
+	}
+	running := []string{"geo-api", "photon-a", "photon-b"}
+	tests := []struct {
+		name  string
+		spec  DeploymentSpec
+		names map[string]bool
+		want  bool
+	}{
+		{"subset without prune_stale is guarded (APL-961)", DeploymentSpec{}, names("geo-api"), true},
+		{"subset with prune_stale prunes", DeploymentSpec{PruneStale: true}, names("geo-api"), false},
+		{"whole stack", DeploymentSpec{}, names("geo-api", "photon-a", "photon-b"), false},
+		{"compose rename still prunes the old name", DeploymentSpec{}, names("geo-api", "photon-a", "photon-c"), false},
+		{"new service added", DeploymentSpec{}, names("geo-api", "photon-a", "photon-b", "x"), false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := subsetWithoutPrune(tt.spec, tt.names, running); got != tt.want {
+				t.Fatalf("subsetWithoutPrune = %v, want %v", got, tt.want)
+			}
+		})
 	}
 }
