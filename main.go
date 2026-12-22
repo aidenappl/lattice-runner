@@ -2994,6 +2994,9 @@ func main() {
 	// runner.stats: queue depth, drops by type, handler pool and SDK health.
 	safeGoResilient("runner-stats", func() { runRunnerStats(ctx, ws, RUNNER_STATS_INTERVAL) })
 
+	// worker_updates: pending apt upgrades and reboot-required, every 6 h.
+	safeGoResilient("os-updates", func() { runOSUpdates(ctx, ws) })
+
 	// Last health reported per container, so only transitions are logged.
 	health := newHealthTracker()
 

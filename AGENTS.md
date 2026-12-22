@@ -87,6 +87,7 @@ defers `telemetry.Recover`. ~2,978 lines. |
 | `telemetry/caller.go` | `LogAt` — log on behalf of a caller, so `source_*` names the call site rather than the helper. |
 | `command_context.go` | Per-command correlation: `commandContext` (request/trace/job ids from the envelope), `cycleContext` (fresh job id per runner-initiated loop iteration), job-id kinds, and `stampIDs`/`stampPayload`, which echo the command's ids on every reply. |
 | `runner_stats.go` | The 60s `runner.stats` event and the `healthTracker` behind `container.health_changed`. |
+| `os_updates.go` | The 6-hourly read-only `worker_updates` report: pending apt upgrades (security vs other), reboot-required, last upgrade. |
 | `client/websocket.go` | The WebSocket client: `Envelope` (inbound) and `OutgoingMessage` (outbound) types, auto-reconnect loop, read/write pumps, ping/pong keepalive, buffered send channel with drop-on-full, `Drain`/`Close`. |
 | `cmd/setup.go` | `RunSetup()` — interactive install wizard. Prompts for URL/token/name, writes `.env` (mode 0600), installs the `systemd` unit on Linux. |
 | `deploy/executor.go` | `Executor`, `DeploymentSpec` + all nested spec types, `Validate()`, spec parsing, network/volume creation, stale-container cleanup, force-remove, `postDeployVerify`, strategy dispatch. |
@@ -362,6 +363,41 @@ omitting `database_instance_id` makes the reply unusable to the orchestrator.
 | `db_sync` | Every 60s and on `db_sync_request` | `containers[]` of `container_name`, `container_id`, `state`, `health`, `restart_count`, `fatal_hint?` — the observed state the orchestrator reconciles against |
 | `worker_shutdown` | Graceful shutdown | `reason`, `message` — lets the orchestrator mark the worker offline cleanly |
 | `worker_crash` | A `safeGo` goroutine panicked | `goroutine`, `panic`, `stack` — sent just before `os.Exit(2)` |
+| `worker_updates` | 30 s after start, then every 6 h (`os_updates.go`) | Pending OS updates and reboot-required — see *OS updates* below |
+
+### OS updates (`worker_updates`)
+
+`os_updates.go` reports pending OS updates for the fleet Updates page and lattice-api's
+`worker.update.*` alerts (APL-921 / APL-925). It is **read-only**: it runs
+`apt-get -s -o Debug::NoLocking=1 dist-upgrade` (a simulation, `LC_ALL=C`) against the package
+lists the host's own apt timers already fetched. It never runs `apt-get update` or an upgrade.
+A package is `security` when any candidate origin is a `-security` pocket. Reboot state comes from
+`/var/run/reboot-required` (its mtime is `reboot_pending_since`) and `.pkgs` (sets a package's
+`reboot_required`); `last_upgrade_at` is the `End-Date` of the newest `/var/log/apt/history.log`
+entry with an `Upgrade:` or `Install:` line (local time, sent as UTC). Hosts without `apt-get`
+send `check_ok: false`, `check_error: "unsupported"`. The message is additive: an older API ignores
+an unknown type. Payload (the contract lattice-api stores in `server_updates` with the worker id):
+
+```json
+{
+  "checked_at": "2026-12-21T12:00:00Z",
+  "check_ok": true,
+  "check_error": null,
+  "source": "apt",
+  "pending": [
+    {"id": "openssl", "title": "openssl 3.0.13-0ubuntu3.4 → 3.0.13-0ubuntu3.5",
+     "classification": "security", "severity": null, "reboot_required": false}
+  ],
+  "reboot_pending": true,
+  "reboot_pending_since": "2026-12-20T06:12:40Z",
+  "last_upgrade_at": "2026-12-20T06:12:33Z"
+}
+```
+
+`pending` is always an array (empty when up to date or when the check failed); `classification` is
+`"security"` or `"other"`; `severity` is always `null` for apt; `check_error`,
+`reboot_pending_since` and `last_upgrade_at` are `null` when absent. `id` is the apt package name
+(it may carry an `:arch` suffix).
 
 ### Deploy execution & strategies
 

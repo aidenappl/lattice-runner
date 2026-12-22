@@ -14,6 +14,7 @@ Worker-agent daemon for the Lattice container orchestration platform. Runs on ea
 - Runs **container lifecycle** actions on demand — start, stop, restart, kill, pause, unpause, remove, recreate, pull image
 - Manages **database containers** and runs scheduled/on-demand **snapshots** to remote backup destinations (S3, Google Drive, Samba)
 - Streams **container logs** and reports **host + container metrics** via a heartbeat
+- Reports **pending OS updates** (apt, security vs other) and **reboot-required** every 6 h, read-only
 - Serves a small read-only **local status dashboard**
 
 Because the connection is outbound-only, a worker needs **no inbound firewall rules** — only outbound access to the orchestrator. It holds no state and makes no scheduling decisions; every instruction arrives as a message from the control plane.
