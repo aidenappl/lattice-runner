@@ -345,6 +345,7 @@ omitting `database_instance_id` makes the reply unusable to the orchestrator.
 | `registration` | After `connected` | `name`, `hostname`, `os`, `arch`, `docker_version`, `ip_address`, `runner_version` |
 | `heartbeat` | Every `HEARTBEAT_INTERVAL` | full host metrics + `runner_version`/goroutines/heap; `container_stats` every 3rd tick |
 | `container_sync` | Each heartbeat, per container | `container_name` (canonical), `state`, mapped `status`, optional `health_status` — DB reconciliation |
+| `container_inventory` | Each heartbeat, after the `container_sync`s (only when the Docker list succeeded) | `container_names`: every container on the host, any state, canonical (recreate temp names like `geo-api-1-ltcf6mxqa` map to `geo-api-1`), sorted; `busy_containers`: containers a `recreate` is swapping right now; `busy_stacks`: stack names with a deployment in progress — lets lattice-api mark stack containers absent from the worker as `missing` without reading a deploy as a removal (APL-963; `container_sync` alone can't say a container is gone) |
 | `container_health_status` | Heartbeat, when Docker reports a health string | `container_name`, `health_status` (`healthy`/`unhealthy`/`starting`) |
 | `container_status` | End of a lifecycle action | `container_name`, `action`, `status` (`success`/`failed`), `message?` |
 | `worker_action_status` | Host/volume/network/force-remove/reboot/upgrade/stop_all/start_all | `action`, `status`, `message` |
@@ -503,7 +504,8 @@ from `/proc`). `CollectRunnerMetrics` adds the runner's own goroutine count and 
 Both are emitted every `HEARTBEAT_INTERVAL` in the `heartbeat` message; per-container resource
 stats (`ContainerStats`) are attached only every 3rd heartbeat because they're expensive. The same
 heartbeat tick also pushes a `container_sync` snapshot per container so the orchestrator's DB
-stays reconciled even when containers change state outside Lattice.
+stays reconciled even when containers change state outside Lattice, then one `container_inventory`
+with the full name list (`container_inventory.go`) so it can also see containers that were removed.
 
 ### Managed databases
 
