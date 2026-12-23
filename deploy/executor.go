@@ -61,14 +61,20 @@ func (s *DeploymentSpec) Validate() error {
 
 // DeploymentSpec is the deployment specification received from the orchestrator.
 type DeploymentSpec struct {
-	DeploymentID int             `json:"deployment_id"`
-	StackName    string          `json:"stack_name"`
-	Strategy     string          `json:"strategy"`
-	Targeted     bool            `json:"targeted"`
-	Force        bool            `json:"force"`
-	Containers   []ContainerSpec `json:"containers"`
-	Networks     []NetworkSpec   `json:"networks"`
-	Volumes      []VolumeSpec    `json:"volumes"`
+	DeploymentID int    `json:"deployment_id"`
+	StackName    string `json:"stack_name"`
+	Strategy     string `json:"strategy"`
+	Targeted     bool   `json:"targeted"`
+	Force        bool   `json:"force"`
+	// PruneStale is lattice-api saying "this spec is the whole stack": remove
+	// labelled stack containers it doesn't name even when the spec adds no new
+	// name. Without it, an untargeted spec whose names are a strict subset of
+	// the stack's running containers is treated as a subset sent without
+	// "targeted" and nothing is removed (APL-965). Older APIs never send it.
+	PruneStale bool            `json:"prune_stale"`
+	Containers []ContainerSpec `json:"containers"`
+	Networks   []NetworkSpec   `json:"networks"`
+	Volumes    []VolumeSpec    `json:"volumes"`
 	// ImagePrune is the stack's post-deploy image prune setting; nil (an
 	// older lattice-api) means enabled, keep DEFAULT_IMAGE_KEEP.
 	ImagePrune *ImagePruneSpec `json:"image_prune,omitempty"`
@@ -353,6 +359,7 @@ func cleanupDecision(
 	stackName string,
 	specNames map[string]bool,
 	neededPorts map[string]bool,
+	pruneStack bool,
 ) (bool, string) {
 	// Foreign containers are never touched. Silently killing a legitimate
 	// non-Lattice service to free a port would be far worse than failing the
@@ -377,7 +384,12 @@ func cleanupDecision(
 	}
 
 	// Check 1: container belongs to this stack but is not in the new spec.
+	// pruneStack is false when the spec looks like an untargeted subset
+	// (see subsetWithoutPrune); then stack containers are left alone.
 	if labels["lattice-stack"] == stackName {
+		if !pruneStack {
+			return false, ""
+		}
 		return true, fmt.Sprintf("stale stack container (was in stack %q, not in new spec)", stackName)
 	}
 
@@ -431,6 +443,22 @@ func (e *Executor) cleanupStaleContainers(ctx context.Context, spec DeploymentSp
 		return
 	}
 
+	running := make([]string, 0, len(containers))
+	for _, c := range containers {
+		if len(c.Names) == 0 || c.Labels["managed-by"] != "lattice" || c.Labels["lattice-stack"] != spec.StackName {
+			continue
+		}
+		running = append(running, dockerclient.CanonicalContainerName(strings.TrimPrefix(c.Names[0], "/")))
+	}
+	pruneStack := !subsetWithoutPrune(spec, specNames, running)
+	if !pruneStack {
+		slog.WarnContext(ctx, "deploy cleanup skipped: untargeted spec is a strict subset of the running stack and prune_stale is not set", "component", "deploy", "deployment_id", spec.DeploymentID, "stack", spec.StackName,
+			"spec_containers", len(specNames), "running_containers", len(running))
+		e.reportProgress(spec.DeploymentID, "deploying",
+			"keeping stack containers not in this deployment (subset sent without targeted or prune_stale)",
+			map[string]any{"step": "cleanup"})
+	}
+
 	for _, c := range containers {
 		name := ""
 		if len(c.Names) > 0 {
@@ -447,7 +475,7 @@ func (e *Executor) cleanupStaleContainers(ctx context.Context, spec DeploymentSp
 			}
 		}
 
-		shouldRemove, reason := cleanupDecision(c.Labels, name, publicPorts, spec.StackName, specNames, neededPorts)
+		shouldRemove, reason := cleanupDecision(c.Labels, name, publicPorts, spec.StackName, specNames, neededPorts, pruneStack)
 
 		if shouldRemove {
 			slog.InfoContext(ctx, "deploy cleanup removing container", "component", "deploy", "deployment_id", spec.DeploymentID, "stack", spec.StackName,
@@ -461,6 +489,36 @@ func (e *Executor) cleanupStaleContainers(ctx context.Context, spec DeploymentSp
 			}
 		}
 	}
+}
+
+// subsetWithoutPrune reports whether an untargeted spec must not prune the
+// stack: prune_stale is unset and every name in the spec is already running
+// while some running stack container is missing from it. That is the shape of
+// a subset sent without "targeted" (APL-961: geo-api and Photon deleted).
+//
+// A compose rename is unaffected: the renamed service's new name isn't running
+// yet, so the spec is not a subset and the old container is still removed.
+// The cost is that a service deleted from compose (no rename) lingers until a
+// deploy with prune_stale, which lattice-api sends on every full-stack deploy.
+func subsetWithoutPrune(spec DeploymentSpec, specNames map[string]bool, running []string) bool {
+	if spec.PruneStale {
+		return false
+	}
+	runningSet := make(map[string]bool, len(running))
+	for _, n := range running {
+		runningSet[n] = true
+	}
+	for n := range specNames {
+		if !runningSet[n] {
+			return false
+		}
+	}
+	for n := range runningSet {
+		if !specNames[n] {
+			return true
+		}
+	}
+	return false
 }
 
 // forceRemoveAllStackContainers stops and removes every container belonging to

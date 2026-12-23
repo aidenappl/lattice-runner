@@ -299,7 +299,7 @@ silently ignored.
 | Inbound `type` | Payload (key fields) | What the runner does | Outbound replies |
 |---|---|---|---|
 | `connected` | — | Orchestrator acked the socket; runner sends its registration | `registration` |
-| `deploy` | full `DeploymentSpec` (`deployment_id`, `stack_name`, `strategy`, `targeted`, `force`, `containers[]`, `networks[]`, `volumes[]`, `attempt`, `max_retries`, `image_prune?`) | Parse+validate spec, create nets/volumes, run strategy, verify, prune old images | `deployment_progress` (repeated) |
+| `deploy` | full `DeploymentSpec` (`deployment_id`, `stack_name`, `strategy`, `targeted`, `force`, `prune_stale?`, `containers[]`, `networks[]`, `volumes[]`, `attempt`, `max_retries`, `image_prune?`) | Parse+validate spec, create nets/volumes, run strategy, verify, prune old images | `deployment_progress` (repeated) |
 | `deployment_ping` | `deployment_id` | Report current in-memory deploy state | `deployment_status` |
 | `start` | `container_name` | Find + start container | `container_status`, `lifecycle_log` |
 | `stop` | `container_name` | Find + stop (30s timeout) | `container_status`, `lifecycle_log` |
@@ -411,6 +411,12 @@ carries a `DeploymentSpec`. `Executor.Execute` (in `deploy/executor.go`):
 4. Unless `targeted`, `cleanupStaleContainers` — remove `managed-by=lattice` containers of this
    stack that are no longer in the spec (renamed/removed compose services), plus a port-conflict
    fallback for unlabeled containers. `targeted` deploys skip this (the spec is only a subset).
+   **Subset guard (APL-965):** if `prune_stale` is unset and every spec name is already running
+   while some running stack container is missing from the spec, the spec is treated as a subset
+   sent without `targeted` and no stack container is removed (`subsetWithoutPrune`; a v1.10.0 API
+   bug deleted geo-api and Photon this way). Compose renames still prune: the new name isn't
+   running yet. A service deleted from compose lingers until a deploy with `prune_stale: true`,
+   which lattice-api sends on full-stack deploys.
 5. If `force`, `forceRemoveAllStackContainers` — wipe *all* of the stack's containers for a clean
    slate (used to recover from failed deploys).
 6. Dispatch on `spec.Strategy` (default → **rolling**):
