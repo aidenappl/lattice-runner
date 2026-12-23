@@ -20,8 +20,8 @@ import (
 )
 
 const (
-	oldToken = "old-token-0123456789abcdef"
-	newToken = "lt_wkr_NEW-rotated-token-9f8e7d6c5b4a"
+	oldToken = "test-old-worker-token"
+	newToken = "test-new-worker-token"
 )
 
 func writeEnv(t *testing.T, content string, mode os.FileMode) string {
