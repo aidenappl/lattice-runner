@@ -18,7 +18,13 @@ type Config struct {
 	LatticeURL        string
 	// LogLinesPerSecond caps each container's streamed log lines; 0 = no cap.
 	LogLinesPerSecond int
+	// EnvFile is the runner's env file (systemd EnvironmentFile). token_rotate rewrites
+	// its WORKER_TOKEN line.
+	EnvFile string
 }
+
+// DEFAULT_ENV_FILE is where install/runner.sh and `lattice-runner setup` write the config.
+const DEFAULT_ENV_FILE = "/opt/lattice-runner/.env"
 
 func Load() *Config {
 	orchestratorURL := getEnvOrPanic("ORCHESTRATOR_URL")
@@ -40,6 +46,7 @@ func Load() *Config {
 		DashboardPort:     getEnv("DASHBOARD_PORT", "9100"),
 		LatticeURL:        getEnv("LATTICE_URL", ""),
 		LogLinesPerSecond: parseInt("LOG_LINES_PER_SECOND", 200),
+		EnvFile:           getEnv("RUNNER_ENV_FILE", DEFAULT_ENV_FILE),
 	}
 	return cfg
 }

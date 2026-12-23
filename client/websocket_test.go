@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"sync"
 	"testing"
+	"time"
 )
 
 func TestMessageType(t *testing.T) {
@@ -139,5 +140,17 @@ func TestTakeDropsCountsByTypeAndResets(t *testing.T) {
 	}
 	if l, cp := c.QueueStats(); l != 1 || cp != 1 {
 		t.Errorf("QueueStats = (%d, %d), want (1, 1)", l, cp)
+	}
+}
+
+// Without a socket ReplyAndReconnect reports ErrNotConnected, but the next dial still
+// uses the new token: the caller has already persisted it.
+func TestReplyAndReconnectSwitchesTokenWhenDisconnected(t *testing.T) {
+	c := NewWSClient("ws://127.0.0.1:1/ws", "old", time.Second)
+	if err := c.ReplyAndReconnect(map[string]any{"type": "token_rotated"}, "new"); !errors.Is(err, ErrNotConnected) {
+		t.Fatalf("err = %v, want ErrNotConnected", err)
+	}
+	if c.Token() != "new" {
+		t.Fatalf("Token() = %q", c.Token())
 	}
 }
