@@ -407,8 +407,14 @@ func main() {
 					"docker_version": dockerVersion,
 					"ip_address":     localIP(),
 					"runner_version": Version,
+					"capabilities":   CAPABILITIES,
 				},
 			})
+
+		case "token_rotate":
+			// Synchronous on the read pump: nothing else is read until the token is
+			// persisted and the socket closed, so no command runs between the two.
+			handleTokenRotate(ctx, ws, env, cfg)
 
 		case "deploy":
 			acquireHandler(ctx, env.Type)

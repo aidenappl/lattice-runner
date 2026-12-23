@@ -85,10 +85,11 @@ defers `telemetry.Recover`. ~2,978 lines. |
 | `telemetry/telemetry.go` | Monitor wiring: `Init` (never fails or blocks; installs the slog handler), `Event`, `Recover` / `ReportPanic` / `ReportCrash` / `CrashGuard`, `Fatal`, `Shutdown`, and the `classify` fallback for level-less stdlib `log` lines. Every event carries `worker`. See *Operations → Monitor telemetry*. |
 | `telemetry/handler.go` | The default slog handler: `installLogBridge` (stdlib `log` → slog), `runnerHandler` (stderr line + Monitor `<component>.log.<level>` event, `worker` stamp, warn limiter), `lineHandler` (the journald line format). |
 | `telemetry/caller.go` | `LogAt` — log on behalf of a caller, so `source_*` names the call site rather than the helper. |
+| `token_rotate.go` | `token_rotate` (APL-930): token validation, the atomic `WORKER_TOKEN` rewrite of `RUNNER_ENV_FILE`, the handler, and `CAPABILITIES` (sent as `registration.capabilities`). |
 | `command_context.go` | Per-command correlation: `commandContext` (request/trace/job ids from the envelope), `cycleContext` (fresh job id per runner-initiated loop iteration), job-id kinds, and `stampIDs`/`stampPayload`, which echo the command's ids on every reply. |
 | `runner_stats.go` | The 60s `runner.stats` event and the `healthTracker` behind `container.health_changed`. |
 | `os_updates.go` | The 6-hourly read-only `worker_updates` report: pending apt upgrades (security vs other), reboot-required, last upgrade. |
-| `client/websocket.go` | The WebSocket client: `Envelope` (inbound) and `OutgoingMessage` (outbound) types, auto-reconnect loop, read/write pumps, ping/pong keepalive, buffered send channel with drop-on-full, `Drain`/`Close`. |
+| `client/websocket.go` | The WebSocket client: `Envelope` (inbound) and `OutgoingMessage` (outbound) types, auto-reconnect loop, read/write pumps, ping/pong keepalive, buffered send channel with drop-on-full, `Drain`/`Close`, `Token` and `ReplyAndReconnect` (write a reply directly, switch the dial token, close; the loop redials). |
 | `cmd/setup.go` | `RunSetup()` — interactive install wizard. Prompts for URL/token/name, writes `.env` (mode 0600), installs the `systemd` unit on Linux. |
 | `deploy/executor.go` | `Executor`, `DeploymentSpec` + all nested spec types, `Validate()`, spec parsing, network/volume creation, stale-container cleanup, force-remove, `postDeployVerify`, strategy dispatch. |
 | `deploy/rolling.go` | Rolling strategy (default). Suffixed-name deploy, health-gate, rename-to-canonical, rollback, orphan cleanup, and the **canonical-name lookup helpers** (`FindCanonicalContainer`, `isCanonicalVariant`). |
@@ -313,6 +314,7 @@ silently ignored.
 | `force_remove` | `container_name` | Stop (5s) + force-remove | `worker_action_status` |
 | `reboot_os` | — | `sudo reboot` (5-min cooldown enforced) | `worker_action_status` |
 | `upgrade_runner` | `expected_hash` (**required**) | Download install script from derived URL, **verify SHA-256** against `expected_hash`, run it. **Fails closed:** an empty/missing `expected_hash` aborts the upgrade before any download/execute (no unverified script is ever run) | `worker_action_status` |
+| `token_rotate` | `token` (**required**); `request_id` on the envelope (also accepted in `payload.request_id`) | Replace this worker's token (APL-930; lattice-api rotates the seed-ISO token right after a VM joins). Validates it (non-empty, under 512 bytes, printable ASCII, no newline, whitespace, quote or backslash, since systemd's `EnvironmentFile` would mangle those), then rewrites `WORKER_TOKEN` in `RUNNER_ENV_FILE` **atomically** (temp file in the same dir, 0600, fsync, rename, fsync dir; every other line kept). On success it switches the in-memory token, writes the reply straight to the current socket, closes it and redials after `RECONNECT_INTERVAL` with the new token. On any failure it replies `ok: false` and keeps the old token, file and connection. Handled **synchronously** on the read pump. The token is never logged or echoed. Only sent to runners whose registration lists `token_rotate` in `capabilities` | `token_rotated` |
 | `stop_all` | — | Stop every running container | `worker_action_status`, `lifecycle_log` |
 | `start_all` | — | Start every non-running container | `worker_action_status`, `lifecycle_log` |
 | `list_volumes` | — | List Docker volumes | `list_volumes_response` |
@@ -342,7 +344,8 @@ omitting `database_instance_id` makes the reply unusable to the orchestrator.
 
 | Outbound `type` | When | Notable payload |
 |---|---|---|
-| `registration` | After `connected` | `name`, `hostname`, `os`, `arch`, `docker_version`, `ip_address`, `runner_version` |
+| `registration` | After `connected` | `name`, `hostname`, `os`, `arch`, `docker_version`, `ip_address`, `runner_version`, `capabilities` |
+| `token_rotated` | Reply to `token_rotate` | `request_id`, `ok` (bool), `error?` (string, only when `ok` is false; never contains the token). `request_id` is also echoed at the top level. On success it is the last message on the old socket |
 | `heartbeat` | Every `HEARTBEAT_INTERVAL` | full host metrics + `runner_version`/goroutines/heap; `container_stats` every 3rd tick |
 | `container_sync` | Each heartbeat, per container | `container_name` (canonical), `state`, mapped `status`, optional `health_status` — DB reconciliation |
 | `container_inventory` | Each heartbeat, after the `container_sync`s (only when the Docker list succeeded) | `container_names`: every container on the host, any state, canonical (recreate temp names like `geo-api-1-ltcf6mxqa` map to `geo-api-1`), sorted; `busy_containers`: containers a `recreate` is swapping right now; `busy_stacks`: stack names with a deployment in progress — lets lattice-api mark stack containers absent from the worker as `missing` without reading a deploy as a removal (APL-963; `container_sync` alone can't say a container is gone) |
@@ -681,12 +684,29 @@ running. Fired jobs call back into `main.go`'s `handleScheduledSnapshot`, which 
 db snapshot/restore handlers and the scheduler all go through this factory; `dest_config` is an
 opaque `map[string]any` forwarded straight from the orchestrator.
 
+### Capabilities (`registration.capabilities`)
+
+`registration.payload.capabilities` is a JSON array of strings: the optional protocol features
+this runner supports (`CAPABILITIES` in `token_rotate.go`). It is sent on every connect, so after
+an upgrade the API sees the new list on the next registration. Runners older than APL-930 omit the
+field; lattice-api must treat a missing field as `[]` and must not send a command whose capability
+is not listed.
+
+| Capability | Since | Means |
+|---|---|---|
+| `token_rotate` | APL-930 | The runner handles `token_rotate` → `token_rotated` (see the inbound table) |
+
+Example: `{"type":"registration","payload":{"name":"vm-1",…,"runner_version":"v1.4.2","capabilities":["token_rotate"]}}`.
+Add a capability here and to `CAPABILITIES` together, whenever the runner gains a message an older
+runner would silently ignore.
+
 ### Worker identity & tokens
 
 A worker's identity is its `WORKER_TOKEN` (minted by `lattice-api` when the worker is created) plus
 the `registration` it sends on connect. There is no local persistent identity beyond the token in
-`.env`. A revoked/rotated token means the WS handshake is rejected and the runner reconnect-loops;
-the fix is a new token, not a code change. `WORKER_NAME` is cosmetic (defaults to hostname).
+`.env`. A revoked token means the WS handshake is rejected and the runner reconnect-loops; the fix is a
+new token, not a code change. lattice-api rotates a token in place with `token_rotate`: the runner
+persists it to `RUNNER_ENV_FILE` (so it survives a restart) and reconnects with it. `WORKER_NAME` is cosmetic (defaults to hostname).
 
 ### Configuration (env surface)
 
@@ -695,7 +715,8 @@ Read in `config/config.go` (unless noted). Required vars **panic** if missing.
 | Variable | Required | Default | Purpose |
 |---|---|---|---|
 | `ORCHESTRATOR_URL` | **Yes** | — | WebSocket URL to `lattice-api` (`wss://…/ws/worker`). `ws://` rejected unless `ALLOW_INSECURE`. |
-| `WORKER_TOKEN` | **Yes** | — | Worker auth token; sent as `?token=` on the WS handshake. |
+| `WORKER_TOKEN` | **Yes** | — | Worker auth token; sent as `?token=` on the WS handshake. `token_rotate` replaces it in memory and in `RUNNER_ENV_FILE`. |
+| `RUNNER_ENV_FILE` | No | `/opt/lattice-runner/.env` | The env file `token_rotate` rewrites (`WORKER_TOKEN` line only). If it can't be written, the rotation fails and the old token stays. |
 | `WORKER_NAME` | No | hostname | Human-readable worker name in registration. |
 | `HEARTBEAT_INTERVAL` | No | `10s` | Metrics/heartbeat cadence. (README says 15s; code default is 10s.) |
 | `LOG_LINES_PER_SECOND` | No | `200` | Per-container cap on log lines streamed to lattice-api; excess is counted and summarized. `0` disables it. |

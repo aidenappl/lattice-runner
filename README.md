@@ -78,7 +78,8 @@ Loaded in `config/config.go`. Required variables cause a startup panic if missin
 | Variable | Required | Default | Description |
 |----------|----------|---------|-------------|
 | `ORCHESTRATOR_URL` | **Yes** | — | WebSocket URL to `lattice-api` (`wss://…/ws/worker`). `ws://` is rejected unless `ALLOW_INSECURE=true`. |
-| `WORKER_TOKEN` | **Yes** | — | Worker auth token; sent as `?token=` on the WS handshake. |
+| `WORKER_TOKEN` | **Yes** | — | Worker auth token; sent as `?token=` on the WS handshake. lattice-api can rotate it (`token_rotate`); the runner then rewrites it in `RUNNER_ENV_FILE` and reconnects. |
+| `RUNNER_ENV_FILE` | No | `/opt/lattice-runner/.env` | Env file whose `WORKER_TOKEN` line a token rotation rewrites (atomically, mode 0600). |
 | `WORKER_NAME` | No | hostname | Human-readable worker name in registration. |
 | `HEARTBEAT_INTERVAL` | No | `10s` | Metrics/heartbeat cadence. |
 | `LOG_LINES_PER_SECOND` | No | `200` | Per-container cap on streamed log lines (`0` = no cap). |

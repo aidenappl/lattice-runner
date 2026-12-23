@@ -212,7 +212,7 @@ func (c *WSClient) dial(ctx context.Context) error {
 	}
 
 	q := u.Query()
-	q.Set("token", c.token)
+	q.Set("token", c.Token())
 	u.RawQuery = q.Encode()
 
 	dialer := websocket.Dialer{
@@ -347,6 +347,43 @@ func (c *WSClient) close() {
 
 func (c *WSClient) Close() {
 	c.close()
+}
+
+// Token is the worker token the next dial authenticates with.
+func (c *WSClient) Token() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.token
+}
+
+// ErrNotConnected is returned by ReplyAndReconnect when there is no open socket.
+var ErrNotConnected = errors.New("not connected")
+
+// ReplyAndReconnect writes reply straight to the current socket (bypassing the send
+// queue, so it can't be dropped or overtaken by the close), switches the token the next
+// dial uses to token, then closes the socket. Connect's loop notices the disconnect and
+// redials after the reconnect interval, authenticating with the new token. The token is
+// switched even when the write fails: the caller has already persisted it.
+func (c *WSClient) ReplyAndReconnect(reply any, token string) error {
+	b, err := json.Marshal(reply)
+	if err != nil {
+		return fmt.Errorf("marshal: %w", err)
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.token = token
+	if c.conn == nil || c.closed {
+		return ErrNotConnected
+	}
+	_ = c.conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
+	werr := c.conn.WriteMessage(websocket.TextMessage, b)
+	if werr == nil {
+		_ = c.conn.WriteControl(websocket.CloseMessage,
+			websocket.FormatCloseMessage(websocket.CloseNormalClosure, "token rotated"), time.Now().Add(time.Second))
+	}
+	c.closed = true
+	_ = c.conn.Close()
+	return werr
 }
 
 // Drain blocks until the outbound send queue is empty or timeout elapses.
